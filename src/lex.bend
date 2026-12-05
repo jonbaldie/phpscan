@@ -52,9 +52,9 @@ type Q is Data:
   Q{phase: QuotePhase, line: U32, vars: String, lit: String}
 
 type HtmlResult is Data:
-  HtmlEnd{line: U32}
-  PhpTag{rest: String, line: U32}
-  EchoTag{rest: String, line: U32}
+  HtmlEnd{line: U32, ignores: List<&2, Tok>}
+  PhpTag{rest: String, line: U32, ignores: List<&2, Tok>}
+  EchoTag{rest: String, line: U32, ignores: List<&2, Tok>}
 
 type DocStyle is Data:
   Heredoc{}
@@ -133,21 +133,6 @@ def strip_ns.go(s: String, acc: String) -> String:
 
 def strip_ns(s: String) -> String:
   strip_ns.go(s, SNil{})
-
-def html(s: String, +line: U32) -> HtmlResult:
-  match s:
-    case SNil{}:
-      HtmlEnd{line}
-    case SCon{'<', SCon{'?', SCon{'=', t}}}:
-      EchoTag{t, line}
-    case SCon{'<', SCon{'?', SCon{'p', SCon{'h', SCon{'p', t}}}}}:
-      PhpTag{t, line}
-    case SCon{'<', SCon{'?', SCon{'P', SCon{'H', SCon{'P', t}}}}}:
-      PhpTag{t, line}
-    case SCon{'\n', t}:
-      html(t, (line + 1 : U32))
-    case SCon{c, t}:
-      html(t, line)
 
 # A line comment ends before a newline or a '?>'. text is reversed.
 def lcomment(s: String, +line: U32, acc: String) -> Cut:
@@ -323,6 +308,36 @@ def skip_hws(s: String) -> String:
       skip_hws(t)
     case s:
       s
+
+# An inline-HTML line is a suppression comment only when its first
+# non-space text opens a comment and the line says phpscan-ignore.
+# Inline HTML before a <?php opener is otherwise discarded, so without
+# this a standalone ignore there would never become an IGN token and
+# could not suppress the finding on the opener's line.
+def html.ignore_line(acc: String) -> Bool:
+  +s = skip_hws(String.reverse(acc))
+  (String.starts_with(s, "//") || String.starts_with(s, "#") || String.starts_with(s, "/*") || String.starts_with(s, "<!--")) && String.contains(s, "phpscan-ignore")
+
+def html.flush(acc: String, +line: U32, +ignores: List<&2, Tok>) -> List<&2, Tok>:
+  sel(List<&2, Tok>, html.ignore_line(acc), u => Con{tok(8, "", line), ignores}, u => ignores)
+
+def html.go(s: String, +line: U32, acc: String, ignores: List<&2, Tok>) -> HtmlResult:
+  match s:
+    case SNil{}:
+      HtmlEnd{line, List.reverse(&2, Tok, html.flush(acc, line, ignores))}
+    case SCon{'<', SCon{'?', SCon{'=', t}}}:
+      EchoTag{t, line, List.reverse(&2, Tok, html.flush(acc, line, ignores))}
+    case SCon{'<', SCon{'?', SCon{'p', SCon{'h', SCon{'p', t}}}}}:
+      PhpTag{t, line, List.reverse(&2, Tok, html.flush(acc, line, ignores))}
+    case SCon{'<', SCon{'?', SCon{'P', SCon{'H', SCon{'P', t}}}}}:
+      PhpTag{t, line, List.reverse(&2, Tok, html.flush(acc, line, ignores))}
+    case SCon{'\n', t}:
+      html.go(t, (line + 1 : U32), SNil{}, html.flush(acc, line, ignores))
+    case SCon{c, t}:
+      html.go(t, line, SCon{c, acc}, ignores)
+
+def html(s: String, +line: U32) -> HtmlResult:
+  html.go(s, line, SNil{}, [])
 
 def skip_ws(s: String) -> String:
   match s:
@@ -510,12 +525,12 @@ def btick.tok(+line: U32, c: StringCut) -> Step:
 
 def close_tag(c: HtmlResult, +line: U32) -> Step:
   match c:
-    case EchoTag{rest, +l}:
-      Step{rest, l, [op(";", line), tok(1, "echo", l)]}
-    case PhpTag{rest, l}:
-      Step{rest, l, [op(";", line)]}
-    case HtmlEnd{l}:
-      Step{SNil{}, l, [op(";", line)]}
+    case EchoTag{rest, +l, ignores}:
+      Step{rest, l, List.append(&2, Tok, [op(";", line)], List.append(&2, Tok, ignores, [tok(1, "echo", l)]))}
+    case PhpTag{rest, l, ignores}:
+      Step{rest, l, List.append(&2, Tok, [op(";", line)], ignores)}
+    case HtmlEnd{l, ignores}:
+      Step{SNil{}, l, List.append(&2, Tok, [op(";", line)], ignores)}
 
 def paren.go(c: CastProbe, s: String, +line: U32) -> Step:
   match c:
@@ -625,12 +640,12 @@ def lex.go(fuel: Nat, st: Step, acc: List<&2, Tok>) -> List<&2, Tok>:
 
 def lex.begin(c: HtmlResult) -> List<&2, Tok>:
   match c:
-    case HtmlEnd{line}:
-      []
-    case PhpTag{+rest, +line}:
-      lex.go(String.length(rest), Step{rest, line, []}, [])
-    case EchoTag{+rest, +line}:
-      lex.go(String.length(rest), Step{rest, line, [tok(1, "echo", line)]}, [])
+    case HtmlEnd{line, ignores}:
+      List.reverse(&2, Tok, ignores)
+    case PhpTag{+rest, +line, ignores}:
+      lex.go(String.length(rest), Step{rest, line, ignores}, [])
+    case EchoTag{+rest, +line, ignores}:
+      lex.go(String.length(rest), Step{rest, line, List.append(&2, Tok, ignores, [tok(1, "echo", line)])}, [])
 
 def without_ignores(ts: List<&2, Tok>) -> List<&2, Tok>:
   match ts:
@@ -718,12 +733,12 @@ def qualified.go(fuel: Nat, st: Step, acc: List<&2, Tok>) -> List<&2, Tok>:
 
 def qualified.begin(c: HtmlResult) -> List<&2, Tok>:
   match c:
-    case HtmlEnd{line}:
-      []
-    case PhpTag{+rest, +line}:
-      qualified.go(String.length(rest), Step{rest, line, []}, [])
-    case EchoTag{+rest, +line}:
-      qualified.go(String.length(rest), Step{rest, line, [tok(1, "echo", line)]}, [])
+    case HtmlEnd{line, ignores}:
+      List.reverse(&2, Tok, ignores)
+    case PhpTag{+rest, +line, ignores}:
+      qualified.go(String.length(rest), Step{rest, line, ignores}, [])
+    case EchoTag{+rest, +line, ignores}:
+      qualified.go(String.length(rest), Step{rest, line, List.append(&2, Tok, ignores, [tok(1, "echo", line)])}, [])
 
 def qualified(src: String) -> List<&2, Tok>:
   List.reverse(&2, Tok, qualified.begin(html(src, 1)))

@@ -66,7 +66,13 @@ def suppression() -> Bool:
     lines_equal(L.ignored_lines([L.Tok{8, "", 1}]), [2]) &&
     lines_equal(L.ignored_lines(L.lex("<?php // phpscan-ignore\n$a; // phpscan-ignore\n// phpscan-ignore\n/* phpscan-ignore\n still comment */\n$b")), [2, 2, 4, 5]) &&
     lines_equal(L.ignored_lines(L.lex("<?php // phpscan-ignore\n// phpscan-ignore")), [2, 3]) &&
-    lines_equal(L.ignored_lines(L.lex("<?php $a; /* phpscan-ignore\n */ $b;")), [1])
+    lines_equal(L.ignored_lines(L.lex("<?php $a; /* phpscan-ignore\n */ $b;")), [1]) &&
+    lines_equal(L.ignored_lines(L.lex("// phpscan-ignore\n<?php echo $_GET[\"x\"];")), [2]) &&
+    lines_equal(L.ignored_lines(L.lex("// phpscan-ignore\n\n<?php echo $_GET[\"x\"];")), [2]) &&
+    lines_equal(L.ignored_lines(L.lex("<?php $a; ?>\n// phpscan-ignore\n<?php $b;")), [3]) &&
+    lines_equal(L.ignored_lines(L.lex("<!-- phpscan-ignore -->\n<?php echo $_GET[\"x\"];")), [2]) &&
+    lines_equal(L.ignored_lines(L.lex("// reviewed\n<?php echo $_GET[\"x\"];")), []) &&
+    lines_equal(L.ignored_lines(L.lex("hello phpscan-ignore\n<?php echo $_GET[\"x\"];")), [])
 
 def main() -> U32:
   L.sel(U32, dispatch() && interpolation() && documents() && recognizers() && suppression(), u => 0, u => 1)
