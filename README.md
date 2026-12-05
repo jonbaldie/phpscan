@@ -72,6 +72,7 @@ CLI with the same installer and run `phpscan src/`.
 - [Build, test, and contribute](docs/development.md).
 - [Release a version](docs/releasing.md).
 - [Verification and source provenance](docs/evidence/README.md).
+- [Exploratory testing report](docs/exploratory-testing/2026-12-05-phpscan.md).
 
 phpscan is [MIT-licensed](LICENSE). Binary archives include the
 [Bend runtime's Apache-2.0 license](THIRD_PARTY_NOTICES.md).
